@@ -636,16 +636,29 @@ export const TransferCenter: React.FC<TransferCenterProps> = ({
                         </button>
                       )}
 
-                      {(t.status === 'STREAMING' || t.status === 'PAUSED') && (
+                      {t.status === 'STREAMING' && (
                         <button
                           type="button"
                           className="btn-ghost"
                           style={{ padding: '0.35rem 0.75rem', fontSize: '0.78rem' }}
                           onClick={() => managerRef.current?.togglePause(t.fileId)}
-                          title={t.status === 'STREAMING' ? 'Pause transfer' : 'Resume transfer (only missing chunks are re-sent)'}
+                          title="Pause transfer"
                         >
-                          {t.status === 'STREAMING' ? <Pause size={13} /> : <Play size={13} />}
-                          <span>{t.status === 'STREAMING' ? 'Pause' : 'Resume'}</span>
+                          <Pause size={13} />
+                          <span>Pause</span>
+                        </button>
+                      )}
+
+                      {!done && (t.status === 'PAUSED' || (t.direction === 'SEND' && t.status === 'WAITING' && t.chunksCompleted > 0)) && (
+                        <button
+                          type="button"
+                          className="btn-ghost"
+                          style={{ padding: '0.35rem 0.75rem', fontSize: '0.78rem', color: 'var(--accent-light-blue)', borderColor: 'var(--accent-light-blue)' }}
+                          onClick={() => managerRef.current?.resumeTransfer(t.fileId)}
+                          title="Resume transfer (only missing chunks are re-sent)"
+                        >
+                          <Play size={13} />
+                          <span>Resume</span>
                         </button>
                       )}
 

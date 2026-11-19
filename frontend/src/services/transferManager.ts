@@ -99,6 +99,7 @@ interface TransferRecord {
   sentAll: boolean;
   sentMap?: Uint8Array;
   sampleHash?: string; // full hex
+  lastOfferAt?: number;
   // --- receiver side
   received?: Uint8Array;
   keyForReceive?: CryptoKey;
@@ -107,6 +108,8 @@ interface TransferRecord {
   bytesSinceStart: number;
   startedAt: number;
   requestRetries: number;
+  lastChunkAt?: number;
+  stallCount?: number;
 }
 
 const SAMPLE_BYTES = 1024 * 1024;
@@ -120,6 +123,7 @@ export class TransferManager {
   private records = new Map<string, TransferRecord>();
   private declined = new Set<string>();
   private emitTimer: ReturnType<typeof setTimeout> | null = null;
+  private watchdogTimer: ReturnType<typeof setInterval> | null = null;
   private disposed = false;
   private unsubscribe: () => void = () => undefined;
 
@@ -133,15 +137,64 @@ export class TransferManager {
       onLinkOpen: (peerId) => this.handleLinkOpen(peerId),
       onLinkClosed: (peerId) => this.handleLinkClosed(peerId),
     });
+
+    // Active health watchdog: detects silent network drops and initiates immediate resume
+    this.watchdogTimer = setInterval(() => this.runWatchdog(), 2500);
   }
 
   public dispose() {
     this.disposed = true;
     if (this.emitTimer) clearTimeout(this.emitTimer);
+    if (this.watchdogTimer) clearInterval(this.watchdogTimer);
     for (const rec of this.records.values()) {
       rec.streams.forEach((c) => (c.cancelled = true));
     }
     this.unsubscribe();
+  }
+
+  /** Periodic watchdog for stall detection and automatic reconnect-resume */
+  private runWatchdog() {
+    if (this.disposed) return;
+    const now = Date.now();
+
+    for (const rec of this.records.values()) {
+      // 1. Receiver side: actively streaming, but chunks stalled for >3.5s
+      if (
+        rec.t.direction === 'RECEIVE' &&
+        rec.t.status === 'STREAMING' &&
+        rec.t.chunksCompleted < rec.t.totalChunks &&
+        rec.lastChunkAt &&
+        now - rec.lastChunkAt > 3500
+      ) {
+        rec.stallCount = (rec.stallCount || 0) + 1;
+        if (rec.t.senderPeerId) {
+          const ch = this.engine.getChannel(rec.t.senderPeerId);
+          if (!ch || ch.readyState !== 'open') {
+            rec.t.note = 'Network interrupted — reconnecting link to resume…';
+            this.engine.checkAndRepairLink(rec.t.senderPeerId);
+          } else {
+            // Channel is open but sender might have paused/stalled: re-request missing chunks
+            rec.t.note = 'Stream stalled — requesting missing chunks to resume…';
+            this.sendRequest(rec);
+          }
+          this.emitNow();
+        }
+      }
+
+      // 2. Sender side: waiting for a receiver, keep offer fresh
+      if (
+        rec.t.direction === 'SEND' &&
+        rec.t.status === 'WAITING' &&
+        !rec.sentAll &&
+        !rec.paused &&
+        rec.streams.size === 0
+      ) {
+        if (!rec.lastOfferAt || now - rec.lastOfferAt > 9000) {
+          rec.lastOfferAt = now;
+          this.engine.broadcastControl({ t: 'OFFER', file: this.offerMeta(rec) });
+        }
+      }
+    }
   }
 
   /* ---------------------------------------------------------------- state */
@@ -332,6 +385,30 @@ export class TransferManager {
     this.emitNow();
   }
 
+  /** Explicitly resume or retry an interrupted transfer stream */
+  public resumeTransfer(fileId: string) {
+    const rec = this.records.get(fileId);
+    if (!rec) return;
+
+    if (rec.t.direction === 'RECEIVE') {
+      rec.t.status = 'STREAMING';
+      rec.t.note = undefined;
+      rec.requestRetries = 0;
+      rec.bytesSinceStart = 0;
+      rec.startedAt = performance.now();
+      if (rec.t.senderPeerId) {
+        this.engine.checkAndRepairLink(rec.t.senderPeerId);
+      }
+      this.sendRequest(rec);
+    } else if (rec.t.direction === 'SEND') {
+      rec.paused = false;
+      rec.t.note = undefined;
+      this.engine.broadcastControl({ t: 'OFFER', file: this.offerMeta(rec) });
+      this.refreshSendStatus(rec);
+    }
+    this.emitNow();
+  }
+
   /** Remove a card: withdraws an outgoing offer, declines/aborts an incoming one, frees cache. */
   public dismiss(fileId: string) {
     const rec = this.records.get(fileId);
@@ -358,8 +435,9 @@ export class TransferManager {
       if (rec.t.direction === 'SEND') {
         // Late joiners (and reconnecting peers) still get to see everything on offer.
         this.engine.sendControl(peerId, { t: 'OFFER', file: this.offerMeta(rec) });
-      } else if (rec.t.senderPeerId === peerId && rec.t.status === 'STREAMING') {
+      } else if (rec.t.senderPeerId === peerId && rec.t.status !== 'COMPLETED' && rec.t.status !== 'OFFERED') {
         rec.t.note = undefined;
+        rec.t.status = 'STREAMING';
         this.sendRequest(rec); // resume where we left off
       }
     }
@@ -432,6 +510,14 @@ export class TransferManager {
       if (existing.t.direction === 'RECEIVE') {
         existing.t.senderPeerId = peerId;
         existing.t.senderName = m.senderName;
+
+        // Auto-resume if transfer was already accepted / active
+        if (existing.t.status !== 'COMPLETED' && existing.t.status !== 'OFFERED') {
+          console.log(`[TransferManager] Auto-resuming download for ${m.fileId} from reconnected sender ${peerId}`);
+          existing.t.status = 'STREAMING';
+          existing.t.note = undefined;
+          this.sendRequest(existing);
+        }
       }
       return;
     }
@@ -493,23 +579,34 @@ export class TransferManager {
   private onRequest(peerId: string, fileId: string, have?: Array<[number, number]>) {
     const rec = this.records.get(fileId);
     if (!rec || rec.t.direction !== 'SEND' || !rec.file) return;
-    const channel = this.engine.getChannel(peerId);
-    if (!channel) return;
 
-    const previous = rec.streams.get(peerId);
-    if (previous) previous.cancelled = true; // a new REQUEST supersedes the old stream (resume)
+    const tryStartStream = () => {
+      const channel = this.engine.getChannel(peerId);
+      if (!channel || channel.readyState !== 'open') return false;
 
-    const ctl: StreamControl = { paused: rec.paused, cancelled: false };
-    rec.streams.set(peerId, ctl);
-    const skip = rangesToBitmap(have, rec.t.totalChunks);
-    rec.sentMap = Uint8Array.from(skip);
-    rec.sentAll = false;
-    rec.t.note = undefined;
-    rec.t.chunksCompleted = skip.reduce((n, v) => n + v, 0);
-    this.refreshSendStatus(rec);
-    this.emitNow();
+      const previous = rec.streams.get(peerId);
+      if (previous) previous.cancelled = true; // a new REQUEST supersedes the old stream (resume)
 
-    void this.runStream(rec, peerId, ctl, skip);
+      const ctl: StreamControl = { paused: rec.paused, cancelled: false };
+      rec.streams.set(peerId, ctl);
+      const skip = rangesToBitmap(have, rec.t.totalChunks);
+      rec.sentMap = Uint8Array.from(skip);
+      rec.sentAll = false;
+      rec.t.note = undefined;
+      rec.t.chunksCompleted = skip.reduce((n, v) => n + v, 0);
+      this.refreshSendStatus(rec);
+      this.emitNow();
+
+      void this.runStream(rec, peerId, ctl, skip);
+      return true;
+    };
+
+    if (!tryStartStream()) {
+      // Channel may be settling or handshaking: retry starting stream
+      setTimeout(() => {
+        if (!rec.sentAll) tryStartStream();
+      }, 400);
+    }
   }
 
   private async runStream(rec: TransferRecord, peerId: string, ctl: StreamControl, skip: Uint8Array) {
@@ -599,14 +696,25 @@ export class TransferManager {
     });
   }
 
-  private sendRequest(rec: TransferRecord) {
+  private sendRequest(rec: TransferRecord, retriesLeft = 6) {
     if (!rec.t.senderPeerId || !rec.received) return;
     const ok = this.engine.sendControl(rec.t.senderPeerId, {
       t: 'REQUEST',
       fileId: rec.t.fileId,
       have: bitmapToRanges(rec.received),
     });
-    rec.t.note = ok ? undefined : 'Waiting for a direct link to the sender…';
+    if (ok) {
+      rec.t.note = undefined;
+    } else {
+      rec.t.note = 'Reconnecting to sender to resume transfer…';
+      if (retriesLeft > 0 && rec.t.status === 'STREAMING') {
+        setTimeout(() => {
+          if (rec.t.status === 'STREAMING' && rec.t.chunksCompleted < rec.t.totalChunks) {
+            this.sendRequest(rec, retriesLeft - 1);
+          }
+        }, 800);
+      }
+    }
   }
 
   /* --------------------------------------------------------- chunk intake */
@@ -640,6 +748,8 @@ export class TransferManager {
     const idx = header.chunkIndex;
     if (rec.received[idx] || rec.claimed.has(idx)) return; // duplicate (resume overlap)
     rec.claimed.add(idx);
+    rec.lastChunkAt = Date.now();
+    rec.stallCount = 0;
     try {
       await this.ingestClaimed(rec, header, payload);
     } finally {

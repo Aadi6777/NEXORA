@@ -109,27 +109,37 @@ export function waitForBufferDrain(channel: RTCDataChannel): Promise<void> {
   return new Promise((resolve, reject) => {
     channel.bufferedAmountLowThreshold = LOW_WATERMARK;
     let poll: ReturnType<typeof setInterval>;
+    let timeoutTimer: ReturnType<typeof setTimeout>;
 
     const cleanup = () => {
       clearInterval(poll);
+      clearTimeout(timeoutTimer);
       channel.removeEventListener('bufferedamountlow', onLow);
-      channel.removeEventListener('close', onDead);
-      channel.removeEventListener('error', onDead);
+      channel.removeEventListener('close', onClose);
+      channel.removeEventListener('error', onError);
     };
     const onLow = () => {
       cleanup();
       resolve();
     };
-    const onDead = () => {
+    const onDead = (errMessage = 'Data channel closed during transfer') => {
       cleanup();
-      reject(new Error('Data channel closed during transfer'));
+      reject(new Error(errMessage));
     };
+    const onClose = () => onDead('Data channel closed during transfer');
+    const onError = () => onDead('Data channel error during transfer');
 
     channel.addEventListener('bufferedamountlow', onLow);
-    channel.addEventListener('close', onDead);
-    channel.addEventListener('error', onDead);
+    channel.addEventListener('close', onClose);
+    channel.addEventListener('error', onError);
+
+    // Watchdog: If channel buffer does not drain within 6s, the connection has stalled/dropped
+    timeoutTimer = setTimeout(() => {
+      onDead('Buffer drain timeout — network connection stalled');
+    }, 6000);
+
     poll = setInterval(() => {
-      if (channel.readyState !== 'open') onDead();
+      if (channel.readyState !== 'open') onDead('Data channel closed during transfer');
       else if (channel.bufferedAmount <= LOW_WATERMARK) onLow();
     }, 250);
   });

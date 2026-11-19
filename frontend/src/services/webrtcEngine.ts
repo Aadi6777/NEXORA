@@ -158,7 +158,37 @@ export class WebRtcEngine {
   constructor(peerName = 'Peer') {
     this.peerId = 'peer_' + Math.random().toString(36).substring(2, 12);
     this.peerName = peerName;
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', this.handleNetworkOnline);
+      window.addEventListener('offline', this.handleNetworkOffline);
+    }
   }
+
+  private handleNetworkOnline = () => {
+    console.log('[WebRTC Engine] 🌐 Internet connectivity restored - initiating immediate reconnect');
+    this.reconnectAttempt = 0;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    this.relinkAttempts.clear();
+    if (!this.closedByUser && this.currentWorkspaceId) {
+      this.openSocket();
+      // Inspect all peers and repair any disconnected/broken channels
+      for (const [peerId, pc] of this.peerConnections.entries()) {
+        const ch = this.dataChannels.get(peerId);
+        if (!ch || ch.readyState !== 'open' || pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
+          this.checkAndRepairLink(peerId);
+        }
+      }
+    }
+  };
+
+  private handleNetworkOffline = () => {
+    console.warn('[WebRTC Engine] ⚠️ Internet connectivity lost');
+    this.setStatus('DISCONNECTED');
+  };
 
   public setCallbacks(cbs: WebRtcEventCallback) {
     this.callbacks = { ...this.callbacks, ...cbs };
@@ -251,6 +281,7 @@ export class WebRtcEngine {
     ws.onopen = () => {
       if (this.ws !== ws) return;
       this.reconnectAttempt = 0;
+      this.relinkAttempts.clear();
       this.lastError = null;
       this.setStatus('CONNECTED');
       this.sendWs({
@@ -505,20 +536,47 @@ export class WebRtcEngine {
     };
 
     let disconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+    pc.oniceconnectionstatechange = () => {
+      if (this.peerConnections.get(targetPeerId) !== pc) return;
+      const iceState = pc.iceConnectionState;
+      if (iceState === 'failed') {
+        console.warn(`[WebRTC Engine] ICE connection failed for peer ${targetPeerId}, repairing link`);
+        this.handleLinkDown(targetPeerId, pc);
+      } else if (iceState === 'disconnected') {
+        if (!disconnectTimer) {
+          disconnectTimer = setTimeout(() => {
+            if (pc.iceConnectionState === 'disconnected' || pc.connectionState === 'disconnected') {
+              this.handleLinkDown(targetPeerId, pc);
+            }
+          }, 4000);
+        }
+      } else if (iceState === 'connected' || iceState === 'completed') {
+        if (disconnectTimer) {
+          clearTimeout(disconnectTimer);
+          disconnectTimer = null;
+        }
+      }
+    };
+
     pc.onconnectionstatechange = () => {
       if (this.peerConnections.get(targetPeerId) !== pc) return;
-      if (disconnectTimer) {
-        clearTimeout(disconnectTimer);
-        disconnectTimer = null;
-      }
       const state = pc.connectionState;
       if (state === 'failed' || state === 'closed') {
+        if (disconnectTimer) clearTimeout(disconnectTimer);
+        disconnectTimer = null;
         this.handleLinkDown(targetPeerId, pc);
       } else if (state === 'disconnected') {
-        // Often self-heals within seconds (Wi-Fi roam); only give up if it doesn't.
-        disconnectTimer = setTimeout(() => {
-          if (pc.connectionState === 'disconnected') this.handleLinkDown(targetPeerId, pc);
-        }, 8000);
+        if (!disconnectTimer) {
+          disconnectTimer = setTimeout(() => {
+            if (pc.connectionState === 'disconnected') this.handleLinkDown(targetPeerId, pc);
+          }, 4000);
+        }
+      } else if (state === 'connected') {
+        if (disconnectTimer) {
+          clearTimeout(disconnectTimer);
+          disconnectTimer = null;
+        }
       }
     };
 
@@ -608,6 +666,18 @@ export class WebRtcEngine {
       this.initiateCall(peerId).catch((e) => console.error('Re-link failed:', e));
     }, 1500 * 2 ** attempt);
     this.relinkTimers.set(peerId, timer);
+  }
+
+  /** Proactively test and repair a severed link to a target peer */
+  public checkAndRepairLink(targetPeerId: string) {
+    if (this.closedByUser || !this.roomPeers.has(targetPeerId)) return;
+    const ch = this.dataChannels.get(targetPeerId);
+    const pc = this.peerConnections.get(targetPeerId);
+    if (!ch || ch.readyState !== 'open' || !pc || pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
+      console.log(`[WebRTC Engine] Repairing severed link to peer ${targetPeerId}`);
+      this.closePeer(targetPeerId);
+      this.initiateCall(targetPeerId).catch((err) => console.error('Link repair call failed:', err));
+    }
   }
 
   private async initiateCall(targetPeerId: string) {
