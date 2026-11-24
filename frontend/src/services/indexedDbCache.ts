@@ -146,16 +146,30 @@ export async function getChunk(fileId: string, chunkIndex: number): Promise<Arra
   return memoryChunks.get(`${fileId}_${chunkIndex}`) ?? null;
 }
 
+/** Maximum safe Blob assembly size for browsers lacking the File System Access API (~2 GB). */
+export const MAX_BLOB_ASSEMBLY_BYTES = 2 * 1024 * 1024 * 1024;
+
 /**
  * Rebuild the file as a Blob. Chunks are folded into intermediate Blobs of ~32 MB so that raw
  * ArrayBuffers can be garbage-collected as we go (browsers back large Blobs by disk), instead of
  * holding every chunk in JS memory at once.
+ *
+ * Browsers without `showSaveFilePicker` (Firefox, Safari) enforce strict 32-bit/in-memory limits on Blobs;
+ * files >= 2 GB throw a descriptive error rather than crashing the browser tab with an OOM.
  */
 export async function assembleCompleteFile(
   fileId: string,
   totalChunks: number,
-  mimeType = 'application/octet-stream'
+  mimeType = 'application/octet-stream',
+  fileSize?: number
 ): Promise<Blob> {
+  if (fileSize && fileSize > MAX_BLOB_ASSEMBLY_BYTES) {
+    const sizeGB = (fileSize / (1024 ** 3)).toFixed(1);
+    throw new Error(
+      `File size (${sizeGB} GB) exceeds the in-memory download limit of this browser. Firefox and Safari lack the File System Access API (showSaveFilePicker) required for multi-gigabyte streaming downloads. Please use a Chromium-based browser (Chrome, Edge, Brave) to stream files larger than 2 GB directly to disk.`
+    );
+  }
+
   const BATCH_BYTES = 32 * 1024 * 1024;
   const parts: Blob[] = [];
   let batch: ArrayBuffer[] = [];
@@ -177,6 +191,48 @@ export async function assembleCompleteFile(
   if (batch.length > 0) parts.push(new Blob(batch));
 
   return new Blob(parts, { type: mimeType });
+}
+
+/**
+ * Streaming fallback for browsers supporting the Origin Private File System (OPFS).
+ * Streams chunks from IndexedDB into a sandbox file without building a single massive Blob.
+ */
+export async function saveToOpfsStreaming(
+  fileId: string,
+  totalChunks: number,
+  suggestedName: string
+): Promise<boolean> {
+  if (
+    typeof navigator === 'undefined' ||
+    !navigator.storage ||
+    typeof navigator.storage.getDirectory !== 'function'
+  ) {
+    return false;
+  }
+
+  try {
+    const root = await navigator.storage.getDirectory();
+    const handle = await root.getFileHandle(suggestedName, { create: true });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    if (typeof (handle as any).createWritable !== 'function') return false;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const writable = await (handle as any).createWritable();
+    try {
+      for (let i = 0; i < totalChunks; i++) {
+        const buf = await getChunk(fileId, i);
+        if (!buf) throw new Error(`Missing chunk index ${i} during OPFS assembly`);
+        await writable.write(buf);
+      }
+      await writable.close();
+      return true;
+    } catch (err) {
+      await writable.abort().catch(() => undefined);
+      throw err;
+    }
+  } catch (err) {
+    console.warn('[Cache] OPFS streaming write failed:', err);
+    return false;
+  }
 }
 
 /**

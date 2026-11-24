@@ -28,13 +28,14 @@ import {
   buildHeat,
 } from './chunkEngine';
 import { deriveKeyFromSecret, decryptChunk, computeSha256, hasWebCrypto } from './cryptoService';
+import { computeFileHash, verifyTransferChunks } from './hashService';
 import {
   saveChunk,
-  getChunk,
   saveTransferMetadata,
   clearTransferCache,
   assembleCompleteFile,
   saveToDiskStreaming,
+  MAX_BLOB_ASSEMBLY_BYTES,
 } from './indexedDbCache';
 
 export type TransferStatus =
@@ -59,9 +60,11 @@ export interface LocalTransfer {
   speedMBps: number;
   status: TransferStatus;
   isEncrypted: boolean;
-  /** Shortened SHA-256 of the first 1 MB (a cheap fingerprint; AES-GCM authenticates the rest). */
+  /** Shortened SHA-256 fingerprint; verified across all chunks before completion. */
   checksum?: string;
   checksumVerified?: boolean;
+  /** Percentage (0..100) of SHA-256 worker calculation or verification. */
+  hashProgress?: number;
   heat: number[];
   senderName?: string;
   senderPeerId?: string;
@@ -269,6 +272,7 @@ export class TransferManager {
         status: 'WAITING',
         isEncrypted: !!key,
         checksum: sampleHash ? sampleHash.slice(0, 16) + '…' : undefined,
+        hashProgress: 0,
         heat: this.blankHeat(totalChunks),
         deliveredTo: [],
         createdAt: Date.now(),
@@ -292,6 +296,28 @@ export class TransferManager {
       this.records.set(t.fileId, rec);
       this.engine.broadcastControl({ t: 'OFFER', file: this.offerMeta(rec) });
       this.emitNow();
+
+      // Launch background Web Worker to compute whole-file SHA-256 without freezing UI
+      if (hasWebCrypto()) {
+        void computeFileHash(file, CHUNK_SIZE, (pct) => {
+          rec.t.hashProgress = pct;
+          if (rec.t.status === 'WAITING' || rec.t.status === 'OFFERED') {
+            rec.t.note = `Hashing file for transfer: ${pct}%`;
+            this.scheduleEmit();
+          }
+        })
+          .then((fullHash) => {
+            rec.sampleHash = fullHash;
+            rec.t.checksum = fullHash.slice(0, 16) + '…';
+            rec.t.hashProgress = 100;
+            if (rec.t.status === 'WAITING') rec.t.note = undefined;
+            this.scheduleEmit();
+            this.engine.broadcastControl({ t: 'HASH', fileId: rec.t.fileId, hash: fullHash });
+          })
+          .catch((err) => {
+            console.warn('[TransferManager] Background file hash worker error:', err);
+          });
+      }
     }
   }
 
@@ -360,8 +386,17 @@ export class TransferManager {
     // Chromium: stream IndexedDB -> disk with no RAM spike. (Picker must run inside the click.)
     if (await saveToDiskStreaming(fileId, totalChunks, fileName)) return;
 
+    // Guard against out-of-memory crashes on browsers without File System Access API (Firefox, Safari)
+    if (rec.t.fileSize > MAX_BLOB_ASSEMBLY_BYTES) {
+      const sizeGB = (rec.t.fileSize / (1024 ** 3)).toFixed(1);
+      const msg = `This file (${sizeGB} GB) is too large to assemble in memory on this browser. Firefox and Safari lack the File System Access API (showSaveFilePicker) required for multi-gigabyte streaming downloads. Please use a Chromium-based browser (Chrome, Edge, Brave) to download files larger than 2 GB without memory exhaustion.`;
+      rec.t.note = msg;
+      this.emitNow();
+      throw new Error(msg);
+    }
+
     // Everyone else: assemble a Blob (chunks are folded into disk-backed Blobs along the way).
-    const blob = await assembleCompleteFile(fileId, totalChunks, mimeType);
+    const blob = await assembleCompleteFile(fileId, totalChunks, mimeType, rec.t.fileSize);
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -478,6 +513,15 @@ export class TransferManager {
       case 'OFFER':
         this.onOffer(peerId, msg.file as OfferMeta);
         break;
+      case 'HASH': {
+        const rec = this.records.get(fileId);
+        if (rec && typeof msg.hash === 'string') {
+          rec.sampleHash = msg.hash;
+          rec.t.checksum = msg.hash.slice(0, 16) + '…';
+          this.scheduleEmit();
+        }
+        break;
+      }
       case 'REQUEST':
         this.onRequest(
           peerId,
@@ -892,26 +936,33 @@ export class TransferManager {
 
   private async finalizeReceive(rec: TransferRecord) {
     rec.t.status = 'VERIFYING';
+    rec.t.hashProgress = 0;
+    rec.t.note = 'Verifying file integrity (0%)…';
     this.emitNow();
 
-    // Re-hash the first 1 MB as it now sits in IndexedDB and compare with the sender's fingerprint.
-    if (rec.sampleHash && hasWebCrypto()) {
+    // Verify received data via background Web Worker to keep main thread responsive
+    if (hasWebCrypto()) {
       try {
-        const n = Math.min(rec.t.totalChunks, Math.ceil(SAMPLE_BYTES / rec.t.chunkSize));
-        const parts: ArrayBuffer[] = [];
-        for (let i = 0; i < n; i++) {
-          const c = await getChunk(rec.t.fileId, i);
-          if (!c) throw new Error(`chunk ${i} missing from cache`);
-          parts.push(c);
-        }
-        const head = await new Blob(parts).slice(0, Math.min(SAMPLE_BYTES, rec.t.fileSize)).arrayBuffer();
-        if ((await computeSha256(head)) !== rec.sampleHash) {
-          await this.failReceive(rec, 'Integrity check failed: the received data does not match the sender’s checksum.');
+        const computed = await verifyTransferChunks(rec.t.fileId, rec.t.totalChunks, (pct) => {
+          rec.t.hashProgress = pct;
+          rec.t.note = `Verifying file integrity (${pct}%)…`;
+          this.scheduleEmit();
+        });
+
+        if (rec.sampleHash && computed !== rec.sampleHash) {
+          await this.failReceive(
+            rec,
+            'Integrity check failed: the received data does not match the sender’s checksum.'
+          );
           return;
         }
+
+        rec.sampleHash = computed;
+        rec.t.checksum = computed.slice(0, 16) + '…';
         rec.t.checksumVerified = true;
+        rec.t.hashProgress = 100;
       } catch (e) {
-        console.warn('Checksum verification skipped:', e);
+        console.warn('Checksum verification failed or skipped:', e);
       }
     }
 

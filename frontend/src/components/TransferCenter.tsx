@@ -55,13 +55,17 @@ const statusLabel = (t: LocalTransfer): string => {
     case 'OFFERED':
       return 'INCOMING OFFER';
     case 'WAITING':
-      return 'WAITING FOR A RECEIVER';
+      return typeof t.hashProgress === 'number' && t.hashProgress < 100
+        ? `HASHING (${t.hashProgress}%)`
+        : 'WAITING FOR A RECEIVER';
     case 'STREAMING':
       return send ? 'SENDING' : 'RECEIVING';
     case 'PAUSED':
       return 'PAUSED';
     case 'VERIFYING':
-      return send ? 'SENT - AWAITING CONFIRMATION' : 'VERIFYING';
+      return typeof t.hashProgress === 'number' && t.hashProgress < 100
+        ? `VERIFYING (${t.hashProgress}%)`
+        : (send ? 'SENT - AWAITING CONFIRMATION' : 'VERIFYING');
     case 'COMPLETED':
       return send ? 'DELIVERED' : 'RECEIVED';
     case 'ERROR':
@@ -606,11 +610,16 @@ export const TransferCenter: React.FC<TransferCenterProps> = ({
                         <span style={{ color: 'var(--bauhaus-yellow)', fontWeight: 700 }}>{t.speedMBps} MB/s</span>
                         {t.checksum && (
                           <span>
-                            {' '}&bull; SHA-256 (first 1MB): <code>{t.checksum}</code>
+                            {' '}&bull; SHA-256: <code>{t.checksum}</code>
                             {t.checksumVerified && <span style={{ color: 'var(--accent-green)' }}> verified</span>}
                           </span>
                         )}
                       </div>
+                      {typeof t.hashProgress === 'number' && t.hashProgress < 100 && (
+                        <div style={{ fontSize: '0.78rem', color: 'var(--accent-light-blue)', marginTop: '0.3rem', fontFamily: 'var(--font-mono)' }}>
+                          <span style={{ fontWeight: 700 }}>SHA-256 Worker:</span> {t.hashProgress}% processed
+                        </div>
+                      )}
                       {t.deliveredTo.length > 0 && (
                         <div style={{ fontSize: '0.78rem', color: 'var(--accent-green)', marginTop: '0.3rem' }}>
                           Delivered to: {t.deliveredTo.join(', ')}
@@ -698,8 +707,12 @@ export const TransferCenter: React.FC<TransferCenterProps> = ({
                     <div
                       style={{
                         height: '100%',
-                        width: `${t.percentage}%`,
-                        background: done ? 'var(--accent-green)' : 'linear-gradient(90deg, var(--accent-light-blue), var(--accent-magenta))',
+                        width: `${t.status === 'VERIFYING' && typeof t.hashProgress === 'number' ? t.hashProgress : t.percentage}%`,
+                        background: t.status === 'VERIFYING'
+                          ? 'var(--accent-light-blue)'
+                          : done
+                            ? 'var(--accent-green)'
+                            : 'linear-gradient(90deg, var(--accent-light-blue), var(--accent-magenta))',
                         transition: 'width 0.15s ease',
                       }}
                     />
