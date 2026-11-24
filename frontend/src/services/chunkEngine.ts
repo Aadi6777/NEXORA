@@ -34,6 +34,13 @@ export interface ChunkHeader {
 export interface StreamControl {
   paused: boolean;
   cancelled: boolean;
+  /**
+   * Optional receiver credit (number of chunks sender is allowed to transmit before waiting).
+   * When undefined, flow control is unconstrained (backward compatible with older peers).
+   */
+  credit?: number;
+  /** Wakeup resolver triggered when receiver sends additional credit */
+  wakeUp?: () => void;
 }
 
 /* ------------------------------------------------------------------ framing */
@@ -216,11 +223,33 @@ export async function streamFileToPeer(params: {
     const { payload, iv } = await prepared.get(chunkIndex)!;
     prepared.delete(chunkIndex);
 
-    // 3. Real backpressure: never queue more than HIGH_WATERMARK in the browser
+    // 3. Flow control: if credit window is active, wait for receiver credits before sending next chunk
+    if (typeof control.credit === 'number') {
+      while (control.credit <= 0 && !control.cancelled) {
+        while (control.paused && !control.cancelled) {
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        if (control.cancelled) return 'CANCELLED';
+
+        await new Promise<void>((resolve) => {
+          let timer: ReturnType<typeof setTimeout>;
+          const done = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+          control.wakeUp = done;
+          timer = setTimeout(done, 400); // safety fallback poll
+        });
+      }
+      if (control.cancelled) return 'CANCELLED';
+      control.credit--;
+    }
+
+    // 4. Real backpressure: never queue more than HIGH_WATERMARK in the browser
     await waitForBufferDrain(channel);
     if (control.cancelled) return 'CANCELLED';
 
-    // 4. One atomic, self-describing message
+    // 5. One atomic, self-describing message
     channel.send(
       encodeFrame(
         { type: 'CHUNK', fileId, chunkIndex, totalChunks, isEncrypted: !!encryptionKey, iv },

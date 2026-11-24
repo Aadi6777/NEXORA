@@ -105,12 +105,18 @@ interface TransferRecord {
   keyForReceive?: CryptoKey;
   pending: Set<Promise<void>>; // chunk writes currently in flight
   claimed: Set<number>; // indices being processed right now (dedupes overlapping resume frames)
+  writeQueue: Array<{ header: ChunkHeader; payload: ArrayBuffer }>; // Bounded queue for in-flight chunk writes
+  unackedCredits: number; // Completed chunk writes awaiting credit replenishment
   bytesSinceStart: number;
   startedAt: number;
   requestRetries: number;
   lastChunkAt?: number;
   stallCount?: number;
 }
+
+export const DEFAULT_WINDOW_CHUNKS = 32; // ~2 MB in-flight window (32 * 64 KB)
+export const MAX_CONCURRENT_WRITES = 16; // Cap concurrent disk transactions
+export const CREDIT_BATCH_THRESHOLD = 8; // Replenish credits in batches of 8 chunks
 
 const SAMPLE_BYTES = 1024 * 1024;
 const MAX_CHUNKS = 16_000_000;
@@ -277,6 +283,8 @@ export class TransferManager {
         sampleHash,
         pending: new Set(),
         claimed: new Set(),
+        writeQueue: [],
+        unackedCredits: 0,
         bytesSinceStart: 0,
         startedAt: 0,
         requestRetries: 0,
@@ -419,6 +427,8 @@ export class TransferManager {
       this.engine.broadcastControl({ t: 'WITHDRAW', fileId });
     } else {
       this.declined.add(fileId);
+      rec.writeQueue = [];
+      rec.pending.clear();
       if (rec.t.senderPeerId && ['STREAMING', 'PAUSED'].includes(rec.t.status)) {
         this.engine.sendControl(rec.t.senderPeerId, { t: 'STOP', fileId });
       }
@@ -469,8 +479,27 @@ export class TransferManager {
         this.onOffer(peerId, msg.file as OfferMeta);
         break;
       case 'REQUEST':
-        this.onRequest(peerId, fileId, msg.have as Array<[number, number]> | undefined);
+        this.onRequest(
+          peerId,
+          fileId,
+          msg.have as Array<[number, number]> | undefined,
+          typeof msg.window === 'number' ? msg.window : undefined
+        );
         break;
+      case 'CREDIT': {
+        const credit = typeof msg.credit === 'number' ? msg.credit : 1;
+        const rec = this.records.get(fileId);
+        const ctl = rec?.streams.get(peerId);
+        if (ctl && typeof ctl.credit === 'number') {
+          ctl.credit += credit;
+          if (ctl.wakeUp) {
+            const w = ctl.wakeUp;
+            ctl.wakeUp = undefined;
+            w();
+          }
+        }
+        break;
+      }
       case 'STOP': {
         const rec = this.records.get(fileId);
         const ctl = rec?.streams.get(peerId);
@@ -566,6 +595,8 @@ export class TransferManager {
       received: new Uint8Array(m.totalChunks),
       pending: new Set(),
       claimed: new Set(),
+      writeQueue: [],
+      unackedCredits: 0,
       bytesSinceStart: 0,
       startedAt: 0,
       requestRetries: 0,
@@ -576,7 +607,7 @@ export class TransferManager {
   }
 
   /** Sender: a receiver asked for the file (or asked to resume it). */
-  private onRequest(peerId: string, fileId: string, have?: Array<[number, number]>) {
+  private onRequest(peerId: string, fileId: string, have?: Array<[number, number]>, window?: number) {
     const rec = this.records.get(fileId);
     if (!rec || rec.t.direction !== 'SEND' || !rec.file) return;
 
@@ -587,7 +618,11 @@ export class TransferManager {
       const previous = rec.streams.get(peerId);
       if (previous) previous.cancelled = true; // a new REQUEST supersedes the old stream (resume)
 
-      const ctl: StreamControl = { paused: rec.paused, cancelled: false };
+      const ctl: StreamControl = {
+        paused: rec.paused,
+        cancelled: false,
+        credit: typeof window === 'number' && window > 0 ? window : undefined,
+      };
       rec.streams.set(peerId, ctl);
       const skip = rangesToBitmap(have, rec.t.totalChunks);
       rec.sentMap = Uint8Array.from(skip);
@@ -683,8 +718,15 @@ export class TransferManager {
   private onDone(fileId: string) {
     const rec = this.records.get(fileId);
     if (!rec || rec.t.direction !== 'RECEIVE') return;
-    // Let every chunk write that is still in flight land before deciding anything is missing.
-    void Promise.allSettled([...rec.pending]).then(async () => {
+
+    // Drain all queued chunks and in-flight disk writes before checking completeness
+    const waitForAllWrites = async () => {
+      while (rec.pending.size > 0 || rec.writeQueue.length > 0) {
+        await Promise.allSettled([...rec.pending]);
+      }
+    };
+
+    void waitForAllWrites().then(async () => {
       if (rec.t.status !== 'STREAMING') return;
       if (rec.t.chunksCompleted >= rec.t.totalChunks) return; // finalize already ran
       if (rec.requestRetries < 3) {
@@ -702,6 +744,7 @@ export class TransferManager {
       t: 'REQUEST',
       fileId: rec.t.fileId,
       have: bitmapToRanges(rec.received),
+      window: DEFAULT_WINDOW_CHUNKS,
     });
     if (ok) {
       rec.t.note = undefined;
@@ -734,27 +777,68 @@ export class TransferManager {
     if (['OFFERED', 'ERROR', 'COMPLETED'].includes(rec.t.status)) return;
     if (!Number.isInteger(header.chunkIndex) || header.chunkIndex < 0 || header.chunkIndex >= rec.t.totalChunks) return;
 
-    // Chunks are decrypted + written concurrently (serialising them made the receiver latency-bound).
-    // Completion is still detected exactly once: only the call that makes the count hit the total
-    // finalizes, and `claimed` stops duplicate in-flight frames from being counted twice.
-    const task: Promise<void> = this.ingestChunk(rec, header, payload)
-      .catch((e) => console.error('Chunk ingest failed:', e))
-      .finally(() => rec.pending.delete(task));
-    rec.pending.add(task);
+    const idx = header.chunkIndex;
+    if (rec.received[idx] || rec.claimed.has(idx)) return; // duplicate (resume overlap)
+
+    // Bound receiver intake queue to protect RAM if an unconstrained sender floods chunks
+    if (rec.writeQueue.length >= DEFAULT_WINDOW_CHUNKS * 2) {
+      return;
+    }
+
+    rec.claimed.add(idx);
+    rec.writeQueue.push({ header, payload });
+    this.drainWriteQueue(rec);
+  }
+
+  /** Drain queued chunks up to the maximum concurrent in-flight writes */
+  private drainWriteQueue(rec: TransferRecord) {
+    if (['OFFERED', 'ERROR', 'COMPLETED'].includes(rec.t.status)) return;
+
+    while (rec.writeQueue.length > 0 && rec.pending.size < MAX_CONCURRENT_WRITES) {
+      const item = rec.writeQueue.shift();
+      if (!item) break;
+
+      const idx = item.header.chunkIndex;
+      const task: Promise<void> = this.ingestChunk(rec, item.header, item.payload)
+        .catch((e) => console.error('Chunk ingest failed:', e))
+        .finally(() => {
+          rec.pending.delete(task);
+          rec.claimed.delete(idx);
+          this.onChunkPersisted(rec);
+          this.drainWriteQueue(rec);
+        });
+      rec.pending.add(task);
+    }
+  }
+
+  /** Account for a completed chunk write and replenish sender credit */
+  private onChunkPersisted(rec: TransferRecord) {
+    if (rec.t.direction !== 'RECEIVE' || !rec.t.senderPeerId) return;
+    rec.unackedCredits = (rec.unackedCredits || 0) + 1;
+
+    // Replenish credits when threshold reached or when all writes and queues drain
+    const shouldSend =
+      rec.unackedCredits >= CREDIT_BATCH_THRESHOLD ||
+      (rec.pending.size === 0 && rec.writeQueue.length === 0 && rec.unackedCredits > 0);
+
+    if (shouldSend) {
+      const credit = rec.unackedCredits;
+      rec.unackedCredits = 0;
+      this.engine.sendControl(rec.t.senderPeerId, {
+        t: 'CREDIT',
+        fileId: rec.t.fileId,
+        credit,
+      });
+    }
   }
 
   private async ingestChunk(rec: TransferRecord, header: ChunkHeader, payload: ArrayBuffer) {
     if (!rec.received || ['OFFERED', 'ERROR', 'COMPLETED'].includes(rec.t.status)) return;
     const idx = header.chunkIndex;
-    if (rec.received[idx] || rec.claimed.has(idx)) return; // duplicate (resume overlap)
-    rec.claimed.add(idx);
+    if (rec.received[idx]) return;
     rec.lastChunkAt = Date.now();
     rec.stallCount = 0;
-    try {
-      await this.ingestClaimed(rec, header, payload);
-    } finally {
-      rec.claimed.delete(idx);
-    }
+    await this.ingestClaimed(rec, header, payload);
   }
 
   private async ingestClaimed(rec: TransferRecord, header: ChunkHeader, payload: ArrayBuffer) {
