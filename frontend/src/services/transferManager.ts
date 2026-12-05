@@ -89,6 +89,7 @@ interface OfferMeta {
   chunkSize: number;
   encrypted: boolean;
   checksum?: string;
+  fullHash?: string;
   senderName: string;
 }
 
@@ -101,7 +102,9 @@ interface TransferRecord {
   paused: boolean;
   sentAll: boolean;
   sentMap?: Uint8Array;
-  sampleHash?: string; // full hex
+  sampleHash?: string; // 1 MB flat SHA-256 hex (backward compatibility)
+  fullHash?: string; // full-file chunked SHA-256 hex
+  fullHashPromise?: Promise<string>;
   lastOfferAt?: number;
   // --- receiver side
   received?: Uint8Array;
@@ -110,6 +113,7 @@ interface TransferRecord {
   claimed: Set<number>; // indices being processed right now (dedupes overlapping resume frames)
   writeQueue: Array<{ header: ChunkHeader; payload: ArrayBuffer }>; // Bounded queue for in-flight chunk writes
   unackedCredits: number; // Completed chunk writes awaiting credit replenishment
+  fullHashWaiters?: Array<(hash: string) => void>;
   bytesSinceStart: number;
   startedAt: number;
   requestRetries: number;
@@ -299,7 +303,7 @@ export class TransferManager {
 
       // Launch background Web Worker to compute whole-file SHA-256 without freezing UI
       if (hasWebCrypto()) {
-        void computeFileHash(file, CHUNK_SIZE, (pct) => {
+        rec.fullHashPromise = computeFileHash(file, CHUNK_SIZE, (pct) => {
           rec.t.hashProgress = pct;
           if (rec.t.status === 'WAITING' || rec.t.status === 'OFFERED') {
             rec.t.note = `Hashing file for transfer: ${pct}%`;
@@ -307,15 +311,17 @@ export class TransferManager {
           }
         })
           .then((fullHash) => {
-            rec.sampleHash = fullHash;
+            rec.fullHash = fullHash;
             rec.t.checksum = fullHash.slice(0, 16) + '…';
             rec.t.hashProgress = 100;
             if (rec.t.status === 'WAITING') rec.t.note = undefined;
             this.scheduleEmit();
             this.engine.broadcastControl({ t: 'HASH', fileId: rec.t.fileId, hash: fullHash });
+            return fullHash;
           })
           .catch((err) => {
             console.warn('[TransferManager] Background file hash worker error:', err);
+            return '';
           });
       }
     }
@@ -332,6 +338,7 @@ export class TransferManager {
       chunkSize: t.chunkSize,
       encrypted: t.isEncrypted,
       checksum: rec.sampleHash,
+      fullHash: rec.fullHash,
       senderName: this.engine.peerName,
     };
   }
@@ -516,8 +523,12 @@ export class TransferManager {
       case 'HASH': {
         const rec = this.records.get(fileId);
         if (rec && typeof msg.hash === 'string') {
-          rec.sampleHash = msg.hash;
+          rec.fullHash = msg.hash;
           rec.t.checksum = msg.hash.slice(0, 16) + '…';
+          if (rec.fullHashWaiters) {
+            const waiters = rec.fullHashWaiters.splice(0);
+            waiters.forEach((w) => w(msg.hash as string));
+          }
           this.scheduleEmit();
         }
         break;
@@ -636,6 +647,7 @@ export class TransferManager {
       paused: false,
       sentAll: false,
       sampleHash: m.checksum,
+      fullHash: m.fullHash,
       received: new Uint8Array(m.totalChunks),
       pending: new Set(),
       claimed: new Set(),
@@ -716,6 +728,12 @@ export class TransferManager {
         rec.sentAll = true;
         rec.t.chunksCompleted = totalChunks;
         rec.t.percentage = 100;
+        if (!rec.fullHash && rec.fullHashPromise) {
+          await rec.fullHashPromise;
+        }
+        if (rec.fullHash) {
+          this.engine.sendControl(peerId, { t: 'HASH', fileId: rec.t.fileId, hash: rec.fullHash });
+        }
         this.engine.sendControl(peerId, { t: 'DONE', fileId: rec.t.fileId });
       }
     } catch (e) {
@@ -935,6 +953,7 @@ export class TransferManager {
   }
 
   private async finalizeReceive(rec: TransferRecord) {
+    if (rec.t.status === 'ERROR' || rec.t.status === 'COMPLETED' || rec.t.status === 'VERIFYING') return;
     rec.t.status = 'VERIFYING';
     rec.t.hashProgress = 0;
     rec.t.note = 'Verifying file integrity (0%)…';
@@ -942,28 +961,45 @@ export class TransferManager {
 
     // Verify received data via background Web Worker to keep main thread responsive
     if (hasWebCrypto()) {
+      let computed: string;
       try {
-        const computed = await verifyTransferChunks(rec.t.fileId, rec.t.totalChunks, (pct) => {
+        computed = await verifyTransferChunks(rec.t.fileId, rec.t.totalChunks, (pct) => {
           rec.t.hashProgress = pct;
           rec.t.note = `Verifying file integrity (${pct}%)…`;
           this.scheduleEmit();
         });
-
-        if (rec.sampleHash && computed !== rec.sampleHash) {
-          await this.failReceive(
-            rec,
-            'Integrity check failed: the received data does not match the sender’s checksum.'
-          );
-          return;
-        }
-
-        rec.sampleHash = computed;
-        rec.t.checksum = computed.slice(0, 16) + '…';
-        rec.t.checksumVerified = true;
-        rec.t.hashProgress = 100;
       } catch (e) {
-        console.warn('Checksum verification failed or skipped:', e);
+        await this.failReceive(
+          rec,
+          `Integrity check failed during chunk hashing: ${errMsg(e)}`
+        );
+        return;
       }
+
+      // Wait briefly for the sender's HASH message if it is still computing for a multi-GB file
+      if (!rec.fullHash && rec.t.senderPeerId) {
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, 30_000);
+          rec.fullHashWaiters = rec.fullHashWaiters || [];
+          rec.fullHashWaiters.push(() => {
+            clearTimeout(timer);
+            resolve();
+          });
+        });
+      }
+
+      if (rec.fullHash && computed !== rec.fullHash) {
+        await this.failReceive(
+          rec,
+          'Integrity check failed: the received data does not match the sender’s SHA-256 checksum.'
+        );
+        return;
+      }
+
+      rec.fullHash = computed;
+      rec.t.checksum = computed.slice(0, 16) + '…';
+      rec.t.checksumVerified = true;
+      rec.t.hashProgress = 100;
     }
 
     rec.t.status = 'COMPLETED';
