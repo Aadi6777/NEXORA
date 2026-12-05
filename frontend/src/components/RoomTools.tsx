@@ -48,9 +48,13 @@ export const RoomTools: React.FC<RoomToolsProps> = ({ engine, links }) => {
       onClick={() => setTab(id)}
       style={{
         display: 'inline-flex', alignItems: 'center', gap: '0.45rem', cursor: 'pointer',
-        padding: '0.5rem 1rem', fontSize: '0.8rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.06em',
-        background: tab === id ? 'var(--bauhaus-blue)' : 'rgba(255,255,255,0.04)',
-        color: '#fff', border: `1px solid ${tab === id ? 'var(--bauhaus-blue)' : 'var(--border-subtle)'}`, borderRadius: '6px',
+        padding: '0.5rem 1rem', fontSize: '0.78rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.07em',
+        background: tab === id ? 'linear-gradient(135deg, rgba(34, 211, 238, 0.22), rgba(168, 85, 247, 0.22))' : 'rgba(6, 8, 15, 0.7)',
+        color: tab === id ? '#ffffff' : 'var(--text-muted)',
+        border: `1px solid ${tab === id ? 'rgba(34, 211, 238, 0.55)' : 'var(--border-subtle)'}`,
+        borderRadius: '8px',
+        boxShadow: tab === id ? '0 0 18px rgba(34, 211, 238, 0.16)' : 'none',
+        transition: 'var(--transition-smooth)',
       }}
     >
       {icon}

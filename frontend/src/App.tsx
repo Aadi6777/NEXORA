@@ -21,7 +21,8 @@ import {
   LinkState
 } from './services/webrtcEngine';
 import { initialRoom, getRoomFromHash, writeRoomToHash, generateRoomCode } from './services/room';
-import { UserCircle, LogIn, LogOut, Terminal } from 'lucide-react';
+import { UserCircle, LogIn, LogOut, Terminal, Volume2, VolumeX, Zap } from 'lucide-react';
+import { soundFx } from './utils/soundFx';
 
 export const App: React.FC = () => {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
@@ -38,6 +39,7 @@ export const App: React.FC = () => {
   const [engine, setEngine] = useState<WebRtcEngine | null>(null);
   const [links, setLinks] = useState<Record<string, LinkState>>({});
   const [guestName] = useState(() => 'Guest-' + Math.random().toString(36).substring(2, 6));
+  const [soundEnabled, setSoundEnabled] = useState(() => soundFx.isEnabled());
 
   const transferCenterRef = useRef<HTMLDivElement>(null);
   const transferControlsRef = useRef<{ triggerFileSelect: () => void; promptReceiveCode: () => void } | null>(null);
@@ -182,31 +184,62 @@ export const App: React.FC = () => {
       {/* Top Navbar */}
       <nav className="navbar" role="navigation" aria-label="Main Navigation">
         <div className="brand-container">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+          <div className="brand-emblem" aria-hidden="true">
+            <Zap size={18} color="#22d3ee" />
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.1 }}>
             <span className="brand-text">NEXORA</span>
-            <span style={{ fontSize: '0.65rem', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', letterSpacing: '0.1em' }}>
-              P2P PIPELINE
+            <span style={{ fontSize: '0.62rem', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', letterSpacing: '0.14em' }}>
+              OBSIDIAN P2P STUDIO
             </span>
           </div>
         </div>
 
         {/* Center Live Mesh Telemetry Pill */}
         <div className="nav-telemetry-badge hidden-mobile">
-          <span className="pill-dot-pulse" />
+          <span
+            className="pill-dot-pulse"
+            style={{
+              background: signalingStatus === 'CONNECTED' ? 'var(--accent-green)' : 'var(--accent-amber)',
+              boxShadow: signalingStatus === 'CONNECTED' ? '0 0 10px var(--accent-green)' : '0 0 10px var(--accent-amber)',
+            }}
+          />
           <span style={{ color: 'var(--text-secondary)' }}>
-            STATUS: <strong style={{ color: signalingStatus === 'CONNECTED' ? 'var(--accent-green)' : 'var(--accent-magenta)' }}>{signalingStatus}</strong>
+            SIGNALING:{' '}
+            <strong style={{ color: signalingStatus === 'CONNECTED' ? 'var(--accent-green)' : 'var(--accent-amber)' }}>
+              {signalingStatus}
+            </strong>
           </span>
           <span className="telemetry-separator">|</span>
-          <span style={{ color: 'var(--text-muted)' }}>REGION: <strong>ap-south-1</strong></span>
+          <span style={{ color: 'var(--text-muted)' }}>
+            PEERS: <strong style={{ color: 'var(--accent-cyan)' }}>{peers.length}</strong>
+          </span>
           <span className="telemetry-separator">|</span>
-          <span style={{ color: 'var(--text-muted)' }}>CIPHER: <strong>AES-256</strong></span>
+          <span style={{ color: 'var(--text-muted)' }}>
+            CIPHER: <strong style={{ color: '#e879f9' }}>AES-256-GCM</strong>
+          </span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+          <button
+            type="button"
+            className="btn-icon"
+            title={soundEnabled ? 'Mute tactile audio cues' : 'Enable tactile audio cues'}
+            aria-label={soundEnabled ? 'Mute sound effects' : 'Enable sound effects'}
+            onClick={() => {
+              const next = !soundEnabled;
+              soundFx.setEnabled(next);
+              setSoundEnabled(next);
+              if (next) soundFx.playTap();
+            }}
+          >
+            {soundEnabled ? <Volume2 size={15} color="#22d3ee" /> : <VolumeX size={15} />}
+          </button>
+
           {currentUser ? (
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.85rem', color: 'var(--text-primary)' }}>
-                <UserCircle size={18} color="var(--accent-light-blue)" />
+                <UserCircle size={18} color="var(--accent-cyan)" />
                 <span style={{ fontWeight: 600 }}>{currentUser.fullName}</span>
                 <span className="badge-tag" style={{ fontSize: '0.65rem' }}>{currentUser.role}</span>
               </div>
@@ -219,7 +252,10 @@ export const App: React.FC = () => {
             <button
               type="button"
               className="btn-hyper-nav"
-              onClick={() => setShowAuthModal(true)}
+              onClick={() => {
+                soundFx.playTap();
+                setShowAuthModal(true);
+              }}
             >
               <LogIn size={15} />
               <span>Peer Sign-In</span>
@@ -231,22 +267,28 @@ export const App: React.FC = () => {
             target="_blank"
             rel="noopener noreferrer"
             className="btn-ghost"
-            style={{ textDecoration: 'none', padding: '0.45rem 0.85rem', fontSize: '0.85rem' }}
+            style={{ textDecoration: 'none', padding: '0.45rem 0.85rem', fontSize: '0.82rem' }}
             id="nav-github-link"
           >
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4" />
               <path d="M9 18c-4.51 2-5-2-7-2" />
             </svg>
-            <span>GitHub</span>
+            <span className="hidden-mobile">GitHub</span>
           </a>
         </div>
       </nav>
 
       {/* Main Content Area */}
       <main className="app-container" style={{ flex: 1 }}>
-        {/* Bauhaus Split Hero with Kinetic Sculpture and Split Action Blocks */}
-        <HeroSection onSelectSend={handleHeroSend} onSelectReceive={handleHeroReceive} />
+        {/* Cyber-Obsidian Split Hero with Live Mesh Reactor */}
+        <HeroSection
+          onSelectSend={handleHeroSend}
+          onSelectReceive={handleHeroReceive}
+          peersCount={peers.length}
+          openLinksCount={Object.values(links).filter((s) => s === 'open').length}
+          signalingStatus={signalingStatus}
+        />
 
         {/* Workspace Boundary Management */}
         {workspaces.length > 0 && (
@@ -314,14 +356,15 @@ export const App: React.FC = () => {
           </p>
 
           <pre style={{
-            background: 'rgba(0, 0, 0, 0.45)',
-            padding: '1rem 1.25rem',
+            background: 'rgba(4, 6, 12, 0.85)',
+            padding: '1.1rem 1.35rem',
             borderRadius: 'var(--radius-sm)',
             border: '1px solid var(--border-subtle)',
             overflowX: 'auto',
-            fontSize: '0.85rem',
-            color: '#527b5fff',
-            fontFamily: 'var(--font-mono)'
+            fontSize: '0.83rem',
+            color: '#6ee7b7',
+            fontFamily: 'var(--font-mono)',
+            lineHeight: 1.6
           }}>
 {`# 1. Unified Full-Stack Render Deployment
 Connect GitHub repo to Render as a Web Service:
@@ -335,28 +378,26 @@ run together 24/7 on a single permanent domain with zero CORS setup.`}
         </section>
       </main>
 
-      {/* Bauhaus Footer with Tri-Color Ribbon & Brand Footer */}
+      {/* Cyber-Obsidian Footer */}
       <footer style={{ marginTop: 'auto', width: '100%' }}>
-        <div className="bauhaus-ribbon">
-          <div className="ribbon-blue" />
-          <div className="ribbon-red" />
-          <div className="ribbon-yellow" />
-        </div>
-        <div style={{ background: '#ffffff', borderTop: '1px solid var(--border-subtle)', padding: '1.75rem 2rem' }}>
+        <div className="bauhaus-ribbon" />
+        <div style={{ background: 'rgba(6, 8, 15, 0.92)', borderTop: '1px solid var(--border-subtle)', padding: '1.75rem 2rem' }}>
           <div style={{ maxWidth: '1440px', margin: '0 auto', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-              <span style={{ fontWeight: 900, letterSpacing: '-0.02em', fontSize: '1.2rem', color: '#0f172a', textTransform: 'uppercase' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+              <span className="brand-text" style={{ fontSize: '1.15rem' }}>
                 NEXORA
               </span>
-              <span style={{ color: 'var(--text-muted)', fontSize: '0.82rem' }}>&bull; E2E Encrypted P2P Transfer &bull; Zero-RAM Browser Streaming</span>
+              <span style={{ color: 'var(--text-muted)', fontSize: '0.82rem' }}>
+                &bull; E2E Encrypted P2P Transfer &bull; Credit-Window Flow Control &bull; Worker SHA-256
+              </span>
             </div>
 
             <div style={{ textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', letterSpacing: '0.1em' }}>
-                E2E ENCRYPTED P2P TRANSFER
+              <div style={{ fontSize: '0.72rem', color: 'var(--accent-cyan)', letterSpacing: '0.1em' }}>
+                DIRECT WEBRTC MESH
               </div>
-              <div style={{ fontSize: '0.68rem', color: 'var(--text-secondary)', marginTop: '0.2rem' }}>
-                v2.0.0 &bull; Node.js + MongoDB
+              <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
+                v2.0.0 &bull; Node.js + WebRTC + IndexedDB
               </div>
             </div>
           </div>

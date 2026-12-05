@@ -57,19 +57,19 @@ export const InviteQrModal: React.FC<InviteQrModalProps> = ({ roomId, onClose })
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        style={{ background: '#ffffff', border: '1px solid var(--border-subtle)', borderRadius: '8px', padding: '1.75rem', maxWidth: '400px', width: '100%', boxShadow: '0 20px 40px rgba(0,0,0,0.15)', textAlign: 'center' }}
+        style={{ background: '#0d1322', border: '1px solid var(--border-strong)', borderRadius: '16px', padding: '1.75rem', maxWidth: '400px', width: '100%', boxShadow: '0 24px 60px rgba(0,0,0,0.75)', textAlign: 'center' }}
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-          <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 900, color: 'var(--text-primary)', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <Smartphone size={18} style={{ color: 'var(--accent-light-blue)' }} />
+          <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 900, color: '#ffffff', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <Smartphone size={18} style={{ color: 'var(--accent-cyan)' }} />
             Scan to join room
           </h3>
-          <button type="button" onClick={onClose} aria-label="Close" style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}>
-            <X size={18} />
+          <button type="button" onClick={onClose} aria-label="Close" className="btn-icon">
+            <X size={16} />
           </button>
         </div>
 
-        <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '10px', display: 'inline-block', minWidth: 240, minHeight: 240 }}>
+        <div style={{ background: '#ffffff', border: '2px solid rgba(34, 211, 238, 0.35)', borderRadius: '12px', padding: '10px', display: 'inline-block', minWidth: 240, minHeight: 240 }}>
           {dataUrl ? (
             <img src={dataUrl} alt={`QR code to join room ${roomId}`} width={240} height={240} style={{ display: 'block' }} data-testid="invite-qr" />
           ) : (
@@ -79,11 +79,11 @@ export const InviteQrModal: React.FC<InviteQrModalProps> = ({ roomId, onClose })
           )}
         </div>
 
-        <div style={{ margin: '0.9rem 0 0.4rem', fontFamily: 'var(--font-mono)', color: 'var(--accent-magenta)', fontWeight: 800, letterSpacing: '0.1em' }}>{roomId}</div>
+        <div style={{ margin: '0.9rem 0 0.4rem', fontFamily: 'var(--font-mono)', color: 'var(--accent-cyan)', fontWeight: 800, letterSpacing: '0.12em', fontSize: '1.05rem' }}>{roomId}</div>
         <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', wordBreak: 'break-all', marginBottom: '0.9rem' }}>{link}</div>
 
         {isLocal && (
-          <div style={{ background: 'rgba(217, 70, 239, 0.08)', border: '1px solid var(--accent-magenta)', borderRadius: '6px', padding: '0.55rem 0.7rem', fontSize: '0.75rem', color: 'var(--text-primary)', marginBottom: '0.9rem', textAlign: 'left' }}>
+          <div style={{ background: 'rgba(236, 72, 153, 0.1)', border: '1px solid rgba(236, 72, 153, 0.4)', borderRadius: '8px', padding: '0.6rem 0.75rem', fontSize: '0.75rem', color: 'var(--text-secondary)', marginBottom: '0.9rem', textAlign: 'left' }}>
             You're on <code>{host}</code>, which a phone can't reach. Open Nexora through your deployed URL (or your computer's
             network address) and the QR code will work from other devices.
           </div>

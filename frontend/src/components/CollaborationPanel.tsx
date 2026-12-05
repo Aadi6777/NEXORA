@@ -133,17 +133,17 @@ export const CollaborationPanel: React.FC<CollaborationPanelProps> = ({
   return (
     <div className="glass-panel" style={{ padding: '1.25rem', marginBottom: '2rem' }}>
       {/* Tab Navigation */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid rgba(255,255,255,0.08)', paddingBottom: '0.75rem', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem' }}>
-        <div style={{ display: 'flex', gap: '0.5rem' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-subtle)', paddingBottom: '0.85rem', marginBottom: '1.1rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+        <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
           <button
             type="button"
             className={`btn-ghost ${activeTab === 'CRDT_PAD' ? 'active-tab' : ''}`}
             style={{
-              padding: '0.4rem 0.8rem',
-              fontSize: '0.8rem',
-              color: activeTab === 'CRDT_PAD' ? 'var(--cyan-glow)' : 'var(--text-muted)',
-              borderBottom: activeTab === 'CRDT_PAD' ? '2px solid var(--cyan-glow)' : 'none',
-              borderRadius: 0,
+              padding: '0.42rem 0.85rem',
+              fontSize: '0.78rem',
+              color: activeTab === 'CRDT_PAD' ? 'var(--accent-cyan)' : 'var(--text-muted)',
+              borderColor: activeTab === 'CRDT_PAD' ? 'rgba(34, 211, 238, 0.45)' : 'var(--border-subtle)',
+              background: activeTab === 'CRDT_PAD' ? 'rgba(34, 211, 238, 0.1)' : 'rgba(6, 8, 15, 0.65)',
             }}
             onClick={() => setActiveTab('CRDT_PAD')}
           >
@@ -155,11 +155,11 @@ export const CollaborationPanel: React.FC<CollaborationPanelProps> = ({
             type="button"
             className={`btn-ghost ${activeTab === 'CHAT' ? 'active-tab' : ''}`}
             style={{
-              padding: '0.4rem 0.8rem',
-              fontSize: '0.8rem',
-              color: activeTab === 'CHAT' ? 'var(--cyan-glow)' : 'var(--text-muted)',
-              borderBottom: activeTab === 'CHAT' ? '2px solid var(--cyan-glow)' : 'none',
-              borderRadius: 0,
+              padding: '0.42rem 0.85rem',
+              fontSize: '0.78rem',
+              color: activeTab === 'CHAT' ? 'var(--accent-cyan)' : 'var(--text-muted)',
+              borderColor: activeTab === 'CHAT' ? 'rgba(34, 211, 238, 0.45)' : 'var(--border-subtle)',
+              background: activeTab === 'CHAT' ? 'rgba(34, 211, 238, 0.1)' : 'rgba(6, 8, 15, 0.65)',
             }}
             onClick={() => setActiveTab('CHAT')}
           >
@@ -171,11 +171,11 @@ export const CollaborationPanel: React.FC<CollaborationPanelProps> = ({
             type="button"
             className={`btn-ghost ${activeTab === 'AUDIT' ? 'active-tab' : ''}`}
             style={{
-              padding: '0.4rem 0.8rem',
-              fontSize: '0.8rem',
-              color: activeTab === 'AUDIT' ? 'var(--cyan-glow)' : 'var(--text-muted)',
-              borderBottom: activeTab === 'AUDIT' ? '2px solid var(--cyan-glow)' : 'none',
-              borderRadius: 0,
+              padding: '0.42rem 0.85rem',
+              fontSize: '0.78rem',
+              color: activeTab === 'AUDIT' ? 'var(--accent-cyan)' : 'var(--text-muted)',
+              borderColor: activeTab === 'AUDIT' ? 'rgba(34, 211, 238, 0.45)' : 'var(--border-subtle)',
+              background: activeTab === 'AUDIT' ? 'rgba(34, 211, 238, 0.1)' : 'rgba(6, 8, 15, 0.65)',
             }}
             onClick={() => setActiveTab('AUDIT')}
           >
@@ -187,11 +187,11 @@ export const CollaborationPanel: React.FC<CollaborationPanelProps> = ({
             type="button"
             className={`btn-ghost ${activeTab === 'TRANSFERS' ? 'active-tab' : ''}`}
             style={{
-              padding: '0.4rem 0.8rem',
-              fontSize: '0.8rem',
-              color: activeTab === 'TRANSFERS' ? 'var(--cyan-glow)' : 'var(--text-muted)',
-              borderBottom: activeTab === 'TRANSFERS' ? '2px solid var(--cyan-glow)' : 'none',
-              borderRadius: 0,
+              padding: '0.42rem 0.85rem',
+              fontSize: '0.78rem',
+              color: activeTab === 'TRANSFERS' ? 'var(--accent-cyan)' : 'var(--text-muted)',
+              borderColor: activeTab === 'TRANSFERS' ? 'rgba(34, 211, 238, 0.45)' : 'var(--border-subtle)',
+              background: activeTab === 'TRANSFERS' ? 'rgba(34, 211, 238, 0.1)' : 'rgba(6, 8, 15, 0.65)',
             }}
             onClick={() => setActiveTab('TRANSFERS')}
           >
@@ -201,7 +201,7 @@ export const CollaborationPanel: React.FC<CollaborationPanelProps> = ({
         </div>
 
         {/* Online Peers Indicator */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.75rem', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
           <Users size={13} color="#10b981" />
           <span>{peers.length} Live Peers Online</span>
         </div>
@@ -214,9 +214,9 @@ export const CollaborationPanel: React.FC<CollaborationPanelProps> = ({
             <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
               Live CRDT Scratchpad &bull; Last edited by: <strong style={{ color: 'var(--text-primary)' }}>{crdtLastModifier}</strong>
             </span>
-            <span style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.75rem', color: isSaved ? '#10b981' : 'var(--accent-magenta)' }}>
+            <span style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.75rem', color: isSaved ? '#34d399' : '#f472b6' }}>
               {isSaved ? <Check size={12} /> : <Save size={12} />}
-              {isSaved ? 'Synced to MongoDB' : 'Syncing...'}
+              {isSaved ? 'Synced to Server' : 'Syncing...'}
             </span>
           </div>
 
@@ -227,14 +227,14 @@ export const CollaborationPanel: React.FC<CollaborationPanelProps> = ({
             style={{
               width: '100%',
               height: '240px',
-              background: '#f8fafc',
+              background: 'rgba(6, 8, 15, 0.72)',
               border: '1px solid var(--border-subtle)',
-              borderRadius: '8px',
-              padding: '0.85rem',
+              borderRadius: '10px',
+              padding: '0.9rem 1rem',
               color: 'var(--text-primary)',
               fontFamily: 'var(--font-mono)',
               fontSize: '0.84rem',
-              lineHeight: '1.5',
+              lineHeight: '1.55',
               resize: 'vertical',
               outline: 'none',
               boxSizing: 'border-box'
@@ -266,17 +266,17 @@ export const CollaborationPanel: React.FC<CollaborationPanelProps> = ({
                 <div
                   key={msg.id}
                   style={{
-                    background: '#f8fafc',
+                    background: 'rgba(6, 8, 15, 0.72)',
                     border: '1px solid var(--border-subtle)',
-                    borderRadius: '8px',
-                    padding: '0.6rem 0.8rem',
+                    borderRadius: '10px',
+                    padding: '0.65rem 0.85rem',
                   }}
                 >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.2rem' }}>
-                    <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--accent-light-blue)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem' }}>
+                    <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--accent-cyan)' }}>
                       {msg.senderName}
                     </span>
-                    <span style={{ fontSize: '0.65rem', color: 'var(--text-muted)' }}>
+                    <span style={{ fontSize: '0.65rem', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
                       {new Date(msg.timestamp).toLocaleTimeString()}
                     </span>
                   </div>
@@ -295,9 +295,9 @@ export const CollaborationPanel: React.FC<CollaborationPanelProps> = ({
               value={chatInput}
               onChange={(e) => setChatInput(e.target.value)}
               className="cyber-input"
-              style={{ flex: 1 }}
+              style={{ flex: 1, paddingLeft: '1rem' }}
             />
-            <button type="submit" className="btn-primary" style={{ padding: '0 1rem' }}>
+            <button type="submit" className="btn-primary" style={{ padding: '0 1.15rem' }}>
               <Send size={15} />
             </button>
           </form>

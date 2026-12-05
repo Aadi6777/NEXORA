@@ -1,47 +1,47 @@
 import React from 'react';
-import { Layers, Database, Radio, ShieldCheck } from 'lucide-react';
+import { Layers, HardDrive, Radio, ShieldCheck } from 'lucide-react';
 
 export const ArchitecturePillars: React.FC = () => {
   const pillars = [
     {
-      icon: <Layers size={30} color="#ffffff" />,
+      icon: <Layers size={26} color="#ffffff" />,
       colorClass: 'bg-bauhaus-blue',
       lineClass: 'line-bauhaus-blue',
-      phase: 'Phase 5 & 6',
+      phase: 'Credit-Window Flow',
       title: 'Zero-RAM Chunk Engine',
       description:
-        'Large files (50GB+) are sliced sequentially into 512KB streams. Active backpressure pauses generation when the socket buffer exceeds 1MB, writing directly to IndexedDB to keep browser memory completely flat.',
-      tech: 'Streams API + IndexedDB Cache',
+        'Large files stream sequentially in 64 KB SCTP-safe slices. Credit-window backpressure and capped concurrent disk writes keep browser tab heap memory completely flat.',
+      tech: '64 KB Slices + Sliding Window',
     },
     {
-      icon: <Radio size={30} color="#050511" />,
+      icon: <Radio size={26} color="#ffffff" />,
       colorClass: 'bg-bauhaus-yellow',
       lineClass: 'line-bauhaus-yellow',
-      phase: 'Phase 4 & 9',
-      title: 'Direct WebRTC Speed',
+      phase: 'WebRTC Mesh',
+      title: 'Direct P2P Transport',
       description:
-        'Binary chunks travel directly peer-to-peer over encrypted DataChannels. Spring Boot coordinates STUN/TURN ICE negotiation and room discovery, never routing or storing bulk payloads.',
-      tech: 'STUN/TURN + WebRTC DataChannels',
+        'Binary chunks travel directly browser-to-browser over encrypted DataChannels. Node.js WebSocket signaling negotiates ICE & TURN without ever storing bulk payloads.',
+      tech: 'STUN/TURN + RTCDataChannel',
     },
     {
-      icon: <ShieldCheck size={30} color="#ffffff" />,
+      icon: <ShieldCheck size={26} color="#ffffff" />,
       colorClass: 'bg-bauhaus-red',
       lineClass: 'line-bauhaus-red',
-      phase: 'Phase 7 & 8',
-      title: 'End-to-End Encrypted',
+      phase: 'Web Worker Crypto',
+      title: 'End-to-End Sealed',
       description:
-        'Your data never touches a server. Every chunk is sealed client-side with 256-bit AES-GCM and unique IVs. Interrupted transfers automatically resume missing chunks using bitmask negotiation without restarting.',
-      tech: 'Web Crypto API + Bitmask Recovery',
+        'Optional AES-256-GCM encryption seals every chunk with fresh 12-byte IVs, paired with non-blocking Web Worker SHA-256 verification and bitmask auto-resume.',
+      tech: 'AES-256-GCM + Worker SHA-256',
     },
     {
-      icon: <Database size={30} color="#ffffff" />,
+      icon: <HardDrive size={26} color="#ffffff" />,
       colorClass: 'bg-accent-green',
       lineClass: 'line-accent-green',
-      phase: 'Phase 1 & 3',
-      title: 'Supabase Mesh Limits',
+      phase: 'Durable Storage',
+      title: 'IndexedDB + Disk Stream',
       description:
-        'Workspace boundaries isolate teams, peer rosters, and transfer audit records. Flyway migrations enforce deterministic PostgreSQL schema state in Mumbai (ap-south-1). Send gigabytes with zero storage limits.',
-      tech: 'PostgreSQL 16 + Flyway + Supabase',
+        'Incoming chunks flush straight to IndexedDB and stream to disk via File System Access API (or OPFS), avoiding multi-gigabyte in-memory Blob crashes.',
+      tech: 'IndexedDB + File System API',
     },
   ];
 
@@ -59,14 +59,13 @@ export const ArchitecturePillars: React.FC = () => {
         </div>
 
         <p className="pillars-subtext">
-          Production-grade distributed design built for enterprise throughput, zero data loss, and sub-second peer handshakes.
+          Engineered for multi-gigabyte throughput, deterministic integrity verification, and resilient reconnect recovery.
         </p>
       </div>
 
       <div className="pillars-grid">
         {pillars.map((p, idx) => (
-          <div key={idx} className="pillar-tile group">
-            {/* Bauhaus Circular Badge */}
+          <div key={idx} className="pillar-tile">
             <div className={`pillar-badge-circle ${p.colorClass}`}>
               {p.icon}
             </div>
@@ -76,7 +75,6 @@ export const ArchitecturePillars: React.FC = () => {
             <p className="pillar-desc-text">{p.description}</p>
             <div className="pillar-tech-tag">{p.tech}</div>
 
-            {/* Expandable Bottom Line on Hover */}
             <div className={`pillar-expand-bar ${p.lineClass}`} />
           </div>
         ))}

@@ -42,7 +42,7 @@ export const DiagnosticCard: React.FC = () => {
 
         <h2 className="card-title">Backend Control Plane</h2>
         <p className="card-desc">
-          Spring Boot 3.3 signaling node providing authentication, workspace boundaries, and session telemetry.
+          Node.js + Express signaling server coordinating WebSocket rooms, ICE relays, authentication, and workspace audit logs.
         </p>
 
         <div style={{ margin: '1.25rem 0' }}>
@@ -55,7 +55,7 @@ export const DiagnosticCard: React.FC = () => {
 
           <div className="telemetry-row">
             <span className="telemetry-label">Service</span>
-            <span className="telemetry-val">{health?.service || 'hyperx-backend'}</span>
+            <span className="telemetry-val">{health?.service || 'nexora-backend'}</span>
           </div>
 
           <div className="telemetry-row">

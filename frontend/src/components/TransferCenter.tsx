@@ -25,6 +25,7 @@ import { TransferManager, LocalTransfer } from '../services/transferManager';
 import { parseRoomInput, buildInviteLink } from '../services/room';
 import { getRuntimeApiBase, setRuntimeApiBase } from '../config/runtimeConfig';
 import { InviteQrModal } from './InviteQrModal';
+import { soundFx } from '../utils/soundFx';
 
 export type { LocalTransfer } from '../services/transferManager';
 
@@ -107,9 +108,23 @@ export const TransferCenter: React.FC<TransferCenterProps> = ({
   const passphraseRef = useRef(passphrase);
   const autoAcceptRef = useRef(autoAccept);
   const workspaceIdRef = useRef(workspaceId);
+  const prevStatusesRef = useRef<Map<string, string>>(new Map());
   passphraseRef.current = passphrase;
   autoAcceptRef.current = autoAccept;
   workspaceIdRef.current = workspaceId;
+
+  // Trigger subtle audio cues when a transfer transitions to COMPLETED or ERROR
+  useEffect(() => {
+    const prev = prevStatusesRef.current;
+    for (const t of transfers) {
+      const oldStatus = prev.get(t.fileId);
+      if (oldStatus && oldStatus !== t.status) {
+        if (t.status === 'COMPLETED') soundFx.playComplete();
+        else if (t.status === 'ERROR') soundFx.playError();
+      }
+      prev.set(t.fileId, t.status);
+    }
+  }, [transfers]);
 
   // Expose trigger functions to parent (Hero SEND & RECEIVE buttons)
   useEffect(() => {
@@ -160,8 +175,10 @@ export const TransferCenter: React.FC<TransferCenterProps> = ({
     }
     try {
       setUiError(null);
+      soundFx.playStart();
       await manager.sendFiles(files, { encrypt: encryptEnabled && secureCrypto, passphrase });
     } catch (e) {
+      soundFx.playError();
       setUiError(e instanceof Error ? e.message : String(e));
     }
   };
@@ -219,18 +236,21 @@ export const TransferCenter: React.FC<TransferCenterProps> = ({
         </div>
 
         {/* E2E Encryption Toggle & Passphrase */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', background: '#f8fafc', padding: '0.5rem 0.8rem', borderRadius: '8px', border: '1px solid var(--border-subtle)', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', background: 'rgba(6, 8, 15, 0.7)', padding: '0.5rem 0.85rem', borderRadius: '10px', border: '1px solid var(--border-subtle)', flexWrap: 'wrap' }}>
           <button
             type="button"
             disabled={!secureCrypto}
             title={secureCrypto ? 'Toggle end-to-end encryption' : 'Encryption needs HTTPS or localhost (WebCrypto is unavailable on plain http://)'}
-            onClick={() => setEncryptEnabled(!encryptEnabled)}
+            onClick={() => {
+              soundFx.playTap();
+              setEncryptEnabled(!encryptEnabled);
+            }}
             style={{
-              background: encryptEnabled ? 'rgba(16, 185, 129, 0.15)' : '#ffffff',
-              border: `1px solid ${encryptEnabled ? 'var(--accent-green)' : '#cbd5e1'}`,
-              color: encryptEnabled ? 'var(--accent-green)' : 'var(--text-muted)',
-              padding: '0.35rem 0.65rem',
-              borderRadius: '4px',
+              background: encryptEnabled ? 'rgba(16, 185, 129, 0.14)' : 'rgba(15, 23, 42, 0.8)',
+              border: `1px solid ${encryptEnabled ? 'rgba(16, 185, 129, 0.45)' : 'var(--border-subtle)'}`,
+              color: encryptEnabled ? '#34d399' : 'var(--text-muted)',
+              padding: '0.35rem 0.7rem',
+              borderRadius: '6px',
               cursor: secureCrypto ? 'pointer' : 'not-allowed',
               opacity: secureCrypto ? 1 : 0.6,
               display: 'flex',
@@ -238,6 +258,7 @@ export const TransferCenter: React.FC<TransferCenterProps> = ({
               gap: '0.4rem',
               fontSize: '0.75rem',
               fontWeight: 700,
+              transition: 'var(--transition-smooth)',
             }}
           >
             {encryptEnabled ? <Lock size={13} /> : <Unlock size={13} />}
@@ -252,26 +273,26 @@ export const TransferCenter: React.FC<TransferCenterProps> = ({
               placeholder="Encryption Passphrase"
               title="Both sides must use the SAME passphrase"
               style={{
-                background: '#ffffff',
-                border: '1px solid #cbd5e1',
-                borderRadius: '4px',
-                padding: '0.2rem 0.5rem',
-                color: 'var(--accent-magenta)',
+                background: 'rgba(15, 23, 42, 0.9)',
+                border: '1px solid var(--border-subtle)',
+                borderRadius: '6px',
+                padding: '0.28rem 0.6rem',
+                color: '#f472b6',
                 fontSize: '0.75rem',
                 outline: 'none',
-                width: '180px',
+                width: '185px',
                 fontFamily: 'var(--font-mono)',
               }}
             />
           )}
 
-          <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.72rem', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.74rem', color: 'var(--text-secondary)', cursor: 'pointer' }}>
             <input type="checkbox" checked={autoAccept} onChange={(e) => setAutoAccept(e.target.checked)} />
             Auto-accept incoming
           </label>
 
           {openLinks > 0 && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.72rem', color: 'var(--accent-green)', fontFamily: 'var(--font-mono)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.72rem', color: '#34d399', fontFamily: 'var(--font-mono)' }}>
               <Radio size={12} />
               <span>{openLinks} P2P Channels</span>
             </div>
@@ -280,18 +301,18 @@ export const TransferCenter: React.FC<TransferCenterProps> = ({
       </div>
 
       {/* Room / peers bar */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', background: '#f8fafc', border: '1px solid var(--border-subtle)', borderRadius: '8px', padding: '0.7rem 0.9rem', marginBottom: '1.25rem' }}>
-        <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', letterSpacing: '0.1em' }}>ROOM</span>
-        <code style={{ color: 'var(--accent-magenta)', fontSize: '1rem', fontWeight: 800, letterSpacing: '0.08em' }}>{roomId}</code>
-        <button type="button" className="btn-ghost" style={{ padding: '0.3rem 0.65rem', fontSize: '0.75rem' }} onClick={copyInvite}>
-          {copied ? <Check size={13} /> : <Copy size={13} />}
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', background: 'rgba(6, 8, 15, 0.68)', border: '1px solid var(--border-subtle)', borderRadius: '10px', padding: '0.75rem 1rem', marginBottom: '1.25rem' }}>
+        <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', letterSpacing: '0.12em' }}>ROOM</span>
+        <code style={{ color: '#22d3ee', fontSize: '1.05rem', fontWeight: 800, letterSpacing: '0.1em', textShadow: '0 0 12px rgba(34, 211, 238, 0.35)' }}>{roomId}</code>
+        <button type="button" className="btn-ghost" style={{ padding: '0.32rem 0.7rem', fontSize: '0.75rem' }} onClick={() => { soundFx.playTap(); copyInvite(); }}>
+          {copied ? <Check size={13} color="#34d399" /> : <Copy size={13} />}
           <span>{copied ? 'Copied' : 'Copy invite link'}</span>
         </button>
-        <button type="button" className="btn-ghost" style={{ padding: '0.3rem 0.65rem', fontSize: '0.75rem' }} onClick={() => setShowQr(true)} aria-label="Show QR code to join this room">
+        <button type="button" className="btn-ghost" style={{ padding: '0.32rem 0.7rem', fontSize: '0.75rem' }} onClick={() => { soundFx.playTap(); setShowQr(true); }} aria-label="Show QR code to join this room">
           <QrCode size={13} />
           <span>QR code</span>
         </button>
-        <button type="button" className="btn-ghost" style={{ padding: '0.3rem 0.65rem', fontSize: '0.75rem' }} onClick={onNewRoom}>
+        <button type="button" className="btn-ghost" style={{ padding: '0.32rem 0.7rem', fontSize: '0.75rem' }} onClick={() => { soundFx.playTap(); onNewRoom(); }}>
           <RefreshCw size={13} />
           <span>New room</span>
         </button>
@@ -303,8 +324,8 @@ export const TransferCenter: React.FC<TransferCenterProps> = ({
             </span>
           ) : (
             peers.map((p) => (
-              <span key={p.peerId} title={`P2P link: ${links[p.peerId] ?? 'none'}`} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', fontFamily: 'var(--font-mono)' }}>
-                <span style={{ width: 8, height: 8, borderRadius: '50%', background: linkColor(links[p.peerId]) }} />
+              <span key={p.peerId} title={`P2P link: ${links[p.peerId] ?? 'none'}`} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontFamily: 'var(--font-mono)', background: 'rgba(15, 23, 42, 0.85)', padding: '0.2rem 0.55rem', borderRadius: '99px', border: '1px solid var(--border-subtle)' }}>
+                <span style={{ width: 8, height: 8, borderRadius: '50%', background: linkColor(links[p.peerId]), boxShadow: `0 0 8px ${linkColor(links[p.peerId])}` }} />
                 {p.peerName}
               </span>
             ))
@@ -313,7 +334,7 @@ export const TransferCenter: React.FC<TransferCenterProps> = ({
       </div>
 
       {!connected && (
-        <div style={{ background: 'rgba(255, 46, 0, 0.12)', border: '1px solid var(--bauhaus-red)', color: '#fff', borderRadius: '6px', padding: '0.75rem 1rem', fontSize: '0.85rem', marginBottom: '1rem' }}>
+        <div style={{ background: 'rgba(244, 63, 94, 0.12)', border: '1px solid rgba(244, 63, 94, 0.45)', color: '#fecdd3', borderRadius: '8px', padding: '0.75rem 1rem', fontSize: '0.85rem', marginBottom: '1rem' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
             <div>
               <strong>Signaling Server {signalingStatus === 'CONNECTING' ? 'Connecting…' : 'Unreachable'}</strong>
@@ -373,14 +394,14 @@ export const TransferCenter: React.FC<TransferCenterProps> = ({
         </div>
       )}
       {!secureCrypto && (
-        <div style={{ background: 'rgba(255, 200, 0, 0.1)', border: '1px solid var(--bauhaus-yellow)', color: '#fff', borderRadius: '6px', padding: '0.6rem 0.9rem', fontSize: '0.8rem', marginBottom: '1rem' }}>
+        <div style={{ background: 'rgba(245, 158, 11, 0.12)', border: '1px solid rgba(245, 158, 11, 0.45)', color: '#fde68a', borderRadius: '8px', padding: '0.65rem 0.95rem', fontSize: '0.8rem', marginBottom: '1rem' }}>
           Encryption is disabled: this page isn't served over HTTPS (or localhost), so the browser hides WebCrypto. Transfers still work, unencrypted.
         </div>
       )}
       {uiError && (
-        <div style={{ background: 'rgba(255, 46, 0, 0.12)', border: '1px solid var(--bauhaus-red)', color: '#fff', borderRadius: '6px', padding: '0.6rem 0.9rem', fontSize: '0.8rem', marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', gap: '1rem' }}>
+        <div style={{ background: 'rgba(244, 63, 94, 0.12)', border: '1px solid rgba(244, 63, 94, 0.45)', color: '#fecdd3', borderRadius: '8px', padding: '0.65rem 0.95rem', fontSize: '0.82rem', marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', gap: '1rem', alignItems: 'center' }}>
           <span>{uiError}</span>
-          <button type="button" onClick={() => setUiError(null)} style={{ background: 'none', border: 'none', color: '#fff', cursor: 'pointer' }} aria-label="Dismiss message">
+          <button type="button" onClick={() => setUiError(null)} style={{ background: 'none', border: 'none', color: '#fecdd3', cursor: 'pointer' }} aria-label="Dismiss message">
             <X size={14} />
           </button>
         </div>
@@ -397,15 +418,6 @@ export const TransferCenter: React.FC<TransferCenterProps> = ({
           handleFiles(e.dataTransfer.files);
         }}
         onClick={() => fileInputRef.current?.click()}
-        style={{
-          border: '2px dashed var(--accent-light-blue)',
-          borderRadius: '8px',
-          padding: '2.5rem 1.5rem',
-          textAlign: 'center',
-          cursor: 'pointer',
-          background: isDragging ? 'rgba(14, 165, 233, 0.12)' : '#f8fafc',
-          transition: 'all 0.25s ease',
-        }}
       >
         <input
           type="file"
@@ -414,24 +426,24 @@ export const TransferCenter: React.FC<TransferCenterProps> = ({
           style={{ display: 'none' }}
           onChange={(e) => handleFiles(e.target.files)}
         />
-        <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '0.75rem' }}>
-          <div style={{ width: '52px', height: '52px', borderRadius: '50%', background: 'var(--accent-light-blue)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', boxShadow: '0 4px 12px rgba(14, 165, 233, 0.3)' }}>
-            <UploadCloud size={26} />
+        <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '0.85rem' }}>
+          <div style={{ width: '58px', height: '58px', borderRadius: '16px', background: 'linear-gradient(135deg, rgba(34, 211, 238, 0.25), rgba(168, 85, 247, 0.25))', border: '1px solid rgba(34, 211, 238, 0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#67e8f9', boxShadow: '0 0 24px rgba(34, 211, 238, 0.25)' }}>
+            <UploadCloud size={28} />
           </div>
         </div>
-        <h4 style={{ margin: '0 0 0.35rem 0', color: 'var(--text-primary)', fontSize: '1.2rem', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '-0.02em' }}>
-          Drop files to offer them peer-to-peer
+        <h4 style={{ margin: '0 0 0.35rem 0', color: 'var(--text-primary)', fontSize: '1.2rem', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.02em' }}>
+          Drop files to stream peer-to-peer
         </h4>
-        <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-          Receivers accept the file, then it streams straight from your disk in 64KB chunks with backpressure - nothing is uploaded to a server.
+        <p style={{ margin: 0, fontSize: '0.84rem', color: 'var(--text-muted)' }}>
+          Receivers pull chunks straight from your disk in 64KB frames with credit-window backpressure — zero cloud upload.
         </p>
 
         {/* Quick Heavy Benchmark Generators */}
         <div
           style={{
             marginTop: '1.25rem',
-            paddingTop: '0.85rem',
-            borderTop: '1px dashed rgba(255, 255, 255, 0.15)',
+            paddingTop: '0.9rem',
+            borderTop: '1px dashed var(--border-subtle)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -440,12 +452,12 @@ export const TransferCenter: React.FC<TransferCenterProps> = ({
           }}
           onClick={(e) => e.stopPropagation()}
         >
-          <span style={{ fontSize: '0.72rem', color: '#94a3b8', fontFamily: 'var(--font-mono)' }}>Quick Benchmark:</span>
+          <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>Quick Benchmark:</span>
           <button
             type="button"
             onClick={() => createSyntheticTestFile(100 * 1024 * 1024, 'benchmark_100MB.bin')}
             className="btn-ghost"
-            style={{ fontSize: '0.7rem', padding: '0.2rem 0.5rem', borderRadius: '4px', border: '1px solid rgba(255,255,255,0.2)' }}
+            style={{ fontSize: '0.72rem', padding: '0.25rem 0.6rem', borderRadius: '6px' }}
           >
             + 100 MB
           </button>
@@ -453,7 +465,7 @@ export const TransferCenter: React.FC<TransferCenterProps> = ({
             type="button"
             onClick={() => createSyntheticTestFile(1 * 1024 * 1024 * 1024, 'benchmark_1GB.bin')}
             className="btn-ghost"
-            style={{ fontSize: '0.7rem', padding: '0.2rem 0.5rem', borderRadius: '4px', border: '1px solid rgba(255,255,255,0.2)' }}
+            style={{ fontSize: '0.72rem', padding: '0.25rem 0.6rem', borderRadius: '6px' }}
           >
             + 1 GB
           </button>
@@ -461,7 +473,7 @@ export const TransferCenter: React.FC<TransferCenterProps> = ({
             type="button"
             onClick={() => createSyntheticTestFile(5 * 1024 * 1024 * 1024, 'benchmark_5GB.bin')}
             className="btn-ghost"
-            style={{ fontSize: '0.7rem', padding: '0.2rem 0.5rem', borderRadius: '4px', border: '1px solid rgba(255,255,255,0.2)' }}
+            style={{ fontSize: '0.72rem', padding: '0.25rem 0.6rem', borderRadius: '6px' }}
           >
             + 5 GB
           </button>
@@ -469,7 +481,7 @@ export const TransferCenter: React.FC<TransferCenterProps> = ({
             type="button"
             onClick={() => createSyntheticTestFile(30 * 1024 * 1024 * 1024, 'benchmark_30GB_heavy.bin')}
             className="btn-ghost"
-            style={{ fontSize: '0.7rem', padding: '0.2rem 0.6rem', borderRadius: '4px', border: '1px solid var(--bauhaus-blue)', color: '#38bdf8', fontWeight: 700 }}
+            style={{ fontSize: '0.72rem', padding: '0.25rem 0.7rem', borderRadius: '6px', borderColor: 'rgba(34, 211, 238, 0.45)', color: '#67e8f9', fontWeight: 700 }}
           >
             ⚡ + 30 GB Ultra-Heavy
           </button>
@@ -481,30 +493,12 @@ export const TransferCenter: React.FC<TransferCenterProps> = ({
       {/* Join-room modal (Hero "RECEIVE") */}
       {showReceiveModal &&
         createPortal(
-        <div style={{
-          position: 'fixed',
-          inset: 0,
-          background: 'rgba(5, 5, 17, 0.85)',
-          backdropFilter: 'blur(8px)',
-          zIndex: 100,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          padding: '1rem',
-        }}>
-          <div style={{
-            background: '#ffffff',
-            border: '1px solid var(--border-subtle)',
-            borderRadius: '8px',
-            padding: '2rem',
-            maxWidth: '440px',
-            width: '100%',
-            boxShadow: '0 20px 40px rgba(0,0,0,0.15)',
-          }}>
-            <h3 style={{ fontSize: '1.3rem', fontWeight: 900, color: 'var(--text-primary)', margin: '0 0 0.5rem 0', textTransform: 'uppercase' }}>
+        <div className="modal-backdrop" onClick={() => setShowReceiveModal(false)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '440px', width: '100%' }}>
+            <h3 style={{ fontSize: '1.25rem', fontWeight: 900, color: '#ffffff', margin: '0 0 0.5rem 0', textTransform: 'uppercase' }}>
               Join a sender&apos;s room
             </h3>
-            <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '1.25rem' }}>
+            <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '1.25rem' }}>
               Enter the room code (or paste the invite link) the sender gave you. Offered files will appear below; press Accept to start the direct transfer.
             </p>
             <input
@@ -513,17 +507,12 @@ export const TransferCenter: React.FC<TransferCenterProps> = ({
               onChange={(e) => setReceiveCodeInput(e.target.value)}
               placeholder="e.g. K7M2QX9P"
               autoFocus
+              className="cyber-input"
               style={{
-                width: '100%',
-                padding: '0.75rem 1rem',
-                background: '#f8fafc',
-                border: '1px solid #cbd5e1',
-                borderRadius: '4px',
-                color: 'var(--text-primary)',
+                paddingLeft: '1rem',
                 fontFamily: 'var(--font-mono)',
                 fontSize: '0.95rem',
                 marginBottom: '1.25rem',
-                outline: 'none',
               }}
             />
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
@@ -533,10 +522,10 @@ export const TransferCenter: React.FC<TransferCenterProps> = ({
               <button
                 type="button"
                 className="btn-hyper-nav"
-                style={{ background: 'var(--accent-magenta)' }}
                 onClick={() => {
                   const code = parseRoomInput(receiveCodeInput);
                   if (code) {
+                    soundFx.playStart();
                     onJoinRoom(code);
                     setShowReceiveModal(false);
                     setReceiveCodeInput('');
@@ -563,17 +552,22 @@ export const TransferCenter: React.FC<TransferCenterProps> = ({
             {transfers.map((t) => {
               const done = t.status === 'COMPLETED';
               const failed = t.status === 'ERROR';
+              const verifying = t.status === 'VERIFYING';
+              const streaming = t.status === 'STREAMING';
+              const accentEdge = failed
+                ? 'var(--accent-rose)'
+                : done
+                  ? 'var(--accent-green)'
+                  : verifying
+                    ? 'var(--accent-violet)'
+                    : 'var(--accent-cyan)';
               return (
                 <div
                   key={t.fileId}
+                  className="transfer-card"
                   style={{
-                    background: '#ffffff',
-                    border: `1px solid ${failed ? 'var(--accent-magenta)' : 'var(--border-subtle)'}`,
-                    borderRadius: '8px',
-                    padding: '1.25rem',
-                    position: 'relative',
-                    overflow: 'hidden',
-                    boxShadow: '0 2px 8px rgba(0, 0, 0, 0.04)',
+                    borderColor: failed ? 'rgba(244, 63, 94, 0.45)' : done ? 'rgba(16, 185, 129, 0.32)' : 'var(--border-subtle)',
+                    borderLeft: `3px solid ${accentEdge}`,
                   }}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.6rem', flexWrap: 'wrap', gap: '0.5rem' }}>
@@ -702,41 +696,54 @@ export const TransferCenter: React.FC<TransferCenterProps> = ({
                     </div>
                   </div>
 
-                  {/* Progress Bar */}
-                  <div style={{ background: '#e2e8f0', borderRadius: '4px', height: '6px', overflow: 'hidden', marginBottom: '0.75rem' }}>
+                  {/* Morphing Beam Progress Bar */}
+                  <div style={{ background: 'rgba(148, 163, 184, 0.14)', borderRadius: '99px', height: '7px', overflow: 'hidden', marginBottom: '0.85rem' }}>
                     <div
+                      className={`progress-beam-fill ${streaming ? 'streaming' : ''}`}
                       style={{
-                        height: '100%',
-                        width: `${t.status === 'VERIFYING' && typeof t.hashProgress === 'number' ? t.hashProgress : t.percentage}%`,
-                        background: t.status === 'VERIFYING'
-                          ? 'var(--accent-light-blue)'
+                        width: `${verifying && typeof t.hashProgress === 'number' ? t.hashProgress : t.percentage}%`,
+                        background: verifying
+                          ? 'linear-gradient(90deg, #818cf8, #c084fc)'
                           : done
-                            ? 'var(--accent-green)'
-                            : 'linear-gradient(90deg, var(--accent-light-blue), var(--accent-magenta))',
-                        transition: 'width 0.15s ease',
+                            ? 'linear-gradient(90deg, #10b981, #34d399)'
+                            : failed
+                              ? 'linear-gradient(90deg, #f43f5e, #fb7185)'
+                              : 'linear-gradient(90deg, #06b6d4, #6366f1, #ec4899)',
+                        boxShadow: done
+                          ? '0 0 12px rgba(16, 185, 129, 0.5)'
+                          : streaming
+                            ? '0 0 14px rgba(34, 211, 238, 0.55)'
+                            : 'none',
                       }}
                     />
                   </div>
 
-                  {/* Chunk Heatmap Visualizer */}
+                  {/* Phosphor Chunk Heatmap Visualizer */}
                   <div style={{ marginTop: '0.5rem' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.72rem', color: 'var(--text-muted)', marginBottom: '0.35rem', fontFamily: 'var(--font-mono)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.72rem', color: 'var(--text-muted)', marginBottom: '0.4rem', fontFamily: 'var(--font-mono)' }}>
                       <span>Chunk Transmission Map ({t.totalChunks} chunks)</span>
-                      <span style={{ color: done ? 'var(--accent-green)' : 'var(--text-primary)', fontWeight: 700 }}>
+                      <span style={{ color: done ? '#34d399' : verifying ? '#c084fc' : 'var(--text-primary)', fontWeight: 700 }}>
                         {done
-                          ? t.direction === 'RECEIVE' ? '100% STORED IN INDEXEDDB' : '100% DELIVERED'
+                          ? t.direction === 'RECEIVE' ? '100% VERIFIED IN INDEXEDDB' : '100% DELIVERED'
                           : `${t.percentage}% ${t.direction === 'SEND' ? 'SENT' : 'RECEIVED'}`}
                       </span>
                     </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(8px, 1fr))', gap: '2px', maxHeight: '40px', overflowY: 'hidden' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(8px, 1fr))', gap: '3px', maxHeight: '42px', overflowY: 'hidden' }}>
                       {t.heat.map((v, idx) => (
                         <div
                           key={idx}
                           style={{
                             height: '8px',
-                            borderRadius: '1px',
-                            background: v >= 1 ? 'var(--accent-light-blue)' : v > 0 ? 'rgba(14, 165, 233, 0.45)' : '#e2e8f0',
-                            transition: 'background 0.2s',
+                            borderRadius: '2px',
+                            background: v >= 1
+                              ? (done ? '#10b981' : '#22d3ee')
+                              : v > 0
+                                ? 'rgba(168, 85, 247, 0.7)'
+                                : 'rgba(148, 163, 184, 0.14)',
+                            boxShadow: v >= 1
+                              ? (done ? '0 0 6px rgba(16, 185, 129, 0.5)' : '0 0 6px rgba(34, 211, 238, 0.5)')
+                              : 'none',
+                            transition: 'background 0.22s ease, box-shadow 0.22s ease',
                           }}
                         />
                       ))}
